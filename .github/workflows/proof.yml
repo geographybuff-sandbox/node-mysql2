@@ -1,0 +1,21 @@
+name: proof 1303
+on:
+  push:
+    branches: [proof-1303-mysql]
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-node@v6
+        with: { node-version: 24, package-manager-cache: false }
+      - run: npm ci --ignore-scripts
+      - run: docker run -d --name db --network host -e MYSQL_ALLOW_EMPTY_PASSWORD=1 -e MYSQL_ROOT_HOST=% mysql:8.3 --port=3399 --bind-address=127.0.0.1 --skip-name-resolve --mysqlx=0
+      - run: |
+          for c in 3afece09df5ae07f635dd7eaeba54d2d289b1546 61d793734fab8a6427692d4bc68a9fcaf898f651; do
+            git checkout -q $c -- lib
+            node proof.cjs $c
+          done
