@@ -33,6 +33,7 @@ server.listen(0, '::', async () => {
     ['no localAddress', await attempt(undefined, '127.0.0.1')],
     ['127.0.0.2 to 127.0.0.1', await attempt('127.0.0.2', '127.0.0.1')],
     ['127.0.0.1 to dual.test', await attempt('127.0.0.1', 'dual.test')],
+    ['::1 to dual.test', await attempt('::1', 'dual.test')],
     ['192.0.2.1, not on this machine', await attempt('192.0.2.1', '127.0.0.1')],
     ['127.0.0.2 to ::1, other family', await attempt('127.0.0.2', '::1')],
     ['not an IP address', await attempt('eth0', '127.0.0.1')],

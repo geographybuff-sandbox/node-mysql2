@@ -57,14 +57,21 @@ jobs:
         if: always()
         run: |
           p=tools/.github/local-parts/probe.cjs; e=0; L=127.0.0.1
-          master="from $L,from $L,from ::1,from $L,from ::1,from $L,from $L"
           throws="throws ERR_INVALID_IP_ADDRESS"
           for r in "node" "bun" "deno run -A"; do
             n=${r%% *}
+            # Node.js and Bun try ::1 first for dual.test, Deno tries 127.0.0.1 first
+            if [ $n = deno ]; then
+              master="from $L,from $L,from $L,from $L,from $L,from ::1,from $L,from $L"
+              without="from $L,from 127.0.0.2,from $L,EINVAL,*,*,*,*"
+            else
+              master="from $L,from $L,from ::1,from ::1,from $L,from ::1,from $L,from $L"
+              without="from $L,from 127.0.0.2,EINVAL,from ::1,*,*,*,*"
+            fi
             [ $n = node ] && rest="EADDRNOTAVAIL,EINVAL,$throws,$throws" || rest="*,*,*,*"
             $r $p base "$n, master" "$master" || e=1
-            $r $p branch "$n, branch" "from $L,from 127.0.0.2,from $L,$rest" || e=1
-            $r $p no-family "$n, branch without family" "from $L,from 127.0.0.2,EINVAL,*,*,*,*" || e=1
+            $r $p branch "$n, branch" "from $L,from 127.0.0.2,from $L,from ::1,$rest" || e=1
+            $r $p no-family "$n, branch without family" "$without" || e=1
           done
           exit $e
   checks:
