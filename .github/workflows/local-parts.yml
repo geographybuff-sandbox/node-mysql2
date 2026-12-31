@@ -1,0 +1,94 @@
+name: localAddress, master and branch
+on:
+  push:
+    branches: [ci/1303-local-parts]
+permissions:
+  contents: read
+env:
+  BASE: 3afece09df5ae07f635dd7eaeba54d2d289b1546
+  BRANCH: 61d793734fab8a6427692d4bc68a9fcaf898f651
+jobs:
+  new-test:
+    name: new test on Node.js, Bun and Deno
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with: { path: tools, fetch-depth: 0, persist-credentials: false }
+      - uses: actions/setup-node@v6
+        with: { node-version: 26.15.0, package-manager-cache: false }
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.5.0 }
+      - uses: denoland/setup-deno@v2
+        with: { deno-version: 2.9.10 }
+      - name: Check out both commits
+        run: |
+          git -C tools worktree add -q --detach "$PWD/base" $BASE
+          git -C tools worktree add -q --detach "$PWD/branch" $BRANCH
+          git -C tools worktree add -q --detach "$PWD/no-family" $BRANCH
+          for d in base branch no-family; do echo "$d $(git -C $d rev-parse HEAD)"; done
+          [ "$(git -C base rev-parse HEAD)" = $BASE ] && [ "$(git -C branch rev-parse HEAD)" = $BRANCH ]
+          # master gets the new test file, nothing else
+          git -C base checkout -q $BRANCH -- test/integration/connection/test-local-address.test.mts
+          # the branch without its `family` line
+          sed -i '/family: Net.isIP(opts.config.localAddress),/d' no-family/lib/base/connection.js
+          for d in base branch no-family; do echo "== changed in $d"; git -C $d status --short; git -C $d diff; done
+          . /etc/os-release; echo "OS $PRETTY_NAME, $(uname -rm)"
+          node --version; bun --version; deno --version
+          printf '::1 dual.test\n127.0.0.1 dual.test\n' | sudo tee -a /etc/hosts; getent ahosts dual.test; ip addr show lo
+          for d in base branch no-family; do (cd $d && npm ci --ignore-scripts > npm.log 2>&1) || { cat $d/npm.log; exit 1; }; done
+      - name: New test, master (cases 1 and 3 have to fail)
+        run: |
+          t=tools/.github/local-parts/run_test.sh; e=0
+          bash $t base "master, Node.js" 1,3 node --import tsx || e=1
+          bash $t base "master, Bun" 1,3 bun || e=1
+          exit $e
+      - name: New test, branch (all three have to pass)
+        if: always()
+        run: |
+          t=tools/.github/local-parts/run_test.sh; e=0
+          bash $t branch "branch, Node.js" none node --import tsx || e=1
+          bash $t branch "branch, Bun" none bun || e=1
+          exit $e
+      - name: New test, branch without the family line (case 2 has to fail)
+        if: always()
+        run: bash tools/.github/local-parts/run_test.sh no-family "without family, Node.js" 2 node --import tsx
+      - name: Probe with a real host name
+        if: always()
+        run: |
+          p=tools/.github/local-parts/probe.cjs; e=0; L=127.0.0.1
+          master="from $L,from $L,from ::1,from $L,from ::1,from $L,from $L"
+          throws="throws ERR_INVALID_IP_ADDRESS"
+          for r in "node" "bun" "deno run -A"; do
+            n=${r%% *}
+            [ $n = node ] && rest="EADDRNOTAVAIL,EINVAL,$throws,$throws" || rest="*,*,*,*"
+            $r $p base "$n, master" "$master" || e=1
+            $r $p branch "$n, branch" "from $L,from 127.0.0.2,from $L,$rest" || e=1
+            $r $p no-family "$n, branch without family" "from $L,from 127.0.0.2,EINVAL,*,*,*,*" || e=1
+          done
+          exit $e
+  checks:
+    name: lint, typecheck, test:build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with: { path: tools, fetch-depth: 0, persist-credentials: false }
+      - uses: actions/setup-node@v6
+        with: { node-version: 22, package-manager-cache: false }
+      - name: Check out both commits
+        run: |
+          git -C tools worktree add -q --detach "$PWD/base" $BASE
+          git -C tools worktree add -q --detach "$PWD/branch" $BRANCH
+          for d in base branch; do echo "$d $(git -C $d rev-parse HEAD)"; done
+          [ "$(git -C base rev-parse HEAD)" = $BASE ] && [ "$(git -C branch rev-parse HEAD)" = $BRANCH ]
+          . /etc/os-release; echo "OS $PRETTY_NAME, $(uname -rm)"; node --version
+          for d in base branch; do (cd $d && npm ci > /tmp/npm-$d.log 2>&1) || { cat /tmp/npm-$d.log; exit 1; }; done
+      - name: lint, typecheck and test:build
+        run: |
+          e=0
+          for d in base branch; do for c in lint typecheck test:build; do
+            rc=0; (cd $d && npm run $c) || rc=$?
+            echo "RESULT $d npm run $c: exit code $rc"; [ $rc = 0 ] || e=1
+          done; done
+          exit $e
